@@ -25,7 +25,7 @@ public class JwtService : IJwtService
         var jwtSection = _config.GetSection("Jwt");
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSection["Key"] ?? "DefaultFallbackSecretKeyPrzemienniki123456789!"));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-        var expireDays = int.TryParse(jwtSection["ExpireDays"], out var days) ? days : 30;
+        var expireHours = int.TryParse(jwtSection["ExpireHours"], out var hours) ? hours : 1;
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, user.Id.ToString()),
@@ -41,7 +41,7 @@ public class JwtService : IJwtService
             issuer: jwtSection["Issuer"] ?? "Semestr7wsApi",
             audience: jwtSection["Audience"] ?? "Semestr7wsClients",
             claims: claims,
-            expires: DateTime.UtcNow.AddDays(expireDays),
+            expires: DateTime.UtcNow.AddHours(expireHours),
             signingCredentials: creds
         );
 
