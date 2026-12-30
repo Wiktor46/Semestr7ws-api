@@ -1,3 +1,5 @@
+## Pierwotna wersja zapisu konceptu ##
+
 temat projektu: aplikacja ala przemienniki.net
 
 wiadomo, jedno REST API.
