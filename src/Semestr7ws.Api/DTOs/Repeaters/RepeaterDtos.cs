@@ -25,6 +25,8 @@ public class RepeaterDto
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
     public int QsoCount { get; set; }
+    public int PositiveRatings { get; set; }
+    public int NegativeRatings { get; set; }
 }
 
 public class CreateRepeaterDto
@@ -150,17 +152,23 @@ public class ReviewProposalDto
 
 public class RepeaterFilterQueryDto
 {
-    public string? Band { get; set; } // 10, 6, 2, 70c, 23c
-    public int? Region { get; set; } // 1-9
-    public string? Mode { get; set; } // FM, DMR, DSTAR, C4FM
+    public string? Band { get; set; } // 10, 6, 2, 70c, 23c (lub wiele po przecinku)
+    public string? Region { get; set; } // 1-9 (lub wiele po przecinku)
+    public string? Mode { get; set; } // FM, DMR, DSTAR, C4FM (lub wiele po przecinku)
     public string? Network { get; set; } // fmlink, fmpoland etc.
-    public string? Status { get; set; } // aktywny, nieaktywny, testowany
+    public string? Status { get; set; } // aktywny, nieaktywny, testowany (lub wiele po przecinku)
     public string? Search { get; set; } // Znak lub QTH
 }
 
 public class CreateQsoDto
 {
     public string? ContactCallsign { get; set; }
+    [MaxLength(100)]
+    public string? Qth { get; set; }
+    [Range(1, 5, ErrorMessage = "Czytelność musi być w skali 1–5.")]
+    public int? Readability { get; set; }
+    [Range(1, 9, ErrorMessage = "Siła sygnału musi być w skali 1–9.")]
+    public int? SignalStrength { get; set; }
     public DateTime ContactDate { get; set; } = DateTime.UtcNow;
     public string? RstSent { get; set; }
     public string? RstReceived { get; set; }
@@ -175,10 +183,27 @@ public class RepeaterQsoDto
     public string RepeaterCallsign { get; set; } = string.Empty;
     public string UserCallsign { get; set; } = string.Empty;
     public string? ContactCallsign { get; set; }
+    public string? Qth { get; set; }
+    public int? Readability { get; set; }
+    public int? SignalStrength { get; set; }
     public DateTime ContactDate { get; set; }
     public string? RstSent { get; set; }
     public string? RstReceived { get; set; }
     public string? Mode { get; set; }
     public string? Notes { get; set; }
     public DateTime CreatedAt { get; set; }
+}
+
+public class RateRepeaterDto
+{
+    [Required]
+    public bool IsPositive { get; set; }
+}
+
+public class RepeaterRatingSummaryDto
+{
+    public int RepeaterId { get; set; }
+    public int PositiveCount { get; set; }
+    public int NegativeCount { get; set; }
+    public bool? UserVote { get; set; } // true = pozytywna, false = negatywna, null = brak głosu
 }

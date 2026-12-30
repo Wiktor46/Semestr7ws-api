@@ -24,4 +24,5 @@ public class Repeater
     public DateTime? UpdatedAt { get; set; }
 
     public List<RepeaterQso> Qsos { get; set; } = new();
+    public List<RepeaterRating> Ratings { get; set; } = new();
 }

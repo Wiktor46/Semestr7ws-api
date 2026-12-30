@@ -70,9 +70,9 @@ public class ApiTests : IDisposable
         Assert.Equal("Admin", admin.Role);
 
         var repeaters = await _repeatersDb.Repeaters.ToListAsync();
-        Assert.NotEmpty(repeaters);
-        Assert.Contains(repeaters, r => r.Callsign == "SR5WA" && r.Region == 5 && r.Band == "2m");
-        Assert.Contains(repeaters, r => r.Callsign == "SR6J" && r.AltitudeMasl == 1362 && r.HeightAgl == 6);
+        Assert.True(repeaters.Count > 500);
+        Assert.Contains(repeaters, r => r.Callsign == "SR8LKD" && r.Region == 8 && r.Band == "70c");
+        Assert.Contains(repeaters, r => r.Callsign == "SR5WL" && r.Region == 5 && r.Band == "2");
     }
 
     [Fact]
@@ -116,11 +116,12 @@ public class ApiTests : IDisposable
         // Filter 2m band
         var result2m = await controller.GetRepeaters(new RepeaterFilterQueryDto { Band = "2m" });
         var okResult2m = Assert.IsType<OkObjectResult>(result2m.Result);
-        var list2m = Assert.IsAssignableFrom<IEnumerable<RepeaterDto>>(okResult2m.Value);
-        Assert.All(list2m, r => Assert.Equal("2m", r.Band));
+        var list2m = Assert.IsAssignableFrom<IEnumerable<RepeaterDto>>(okResult2m.Value).ToList();
+        Assert.NotEmpty(list2m);
+        Assert.All(list2m, r => Assert.True(r.Band == "2" || r.Band == "2m"));
 
         // Filter Region 5
-        var resultR5 = await controller.GetRepeaters(new RepeaterFilterQueryDto { Region = 5 });
+        var resultR5 = await controller.GetRepeaters(new RepeaterFilterQueryDto { Region = "5" });
         var okResultR5 = Assert.IsType<OkObjectResult>(resultR5.Result);
         var listR5 = Assert.IsAssignableFrom<IEnumerable<RepeaterDto>>(okResultR5.Value);
         Assert.All(listR5, r => Assert.Equal(5, r.Region));

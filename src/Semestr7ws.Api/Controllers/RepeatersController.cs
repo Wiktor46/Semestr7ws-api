@@ -1,10 +1,12 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Semestr7ws.Api.Data;
 using Semestr7ws.Api.DTOs.Repeaters;
 using Semestr7ws.Api.Entities;
+using Semestr7ws.Api.Hubs;
 
 namespace Semestr7ws.Api.Controllers;
 
@@ -13,10 +15,12 @@ namespace Semestr7ws.Api.Controllers;
 public class RepeatersController : ControllerBase
 {
     private readonly RepeatersDbContext _context;
+    private readonly IHubContext<NotificationsHub>? _hubContext;
 
-    public RepeatersController(RepeatersDbContext context)
+    public RepeatersController(RepeatersDbContext context, IHubContext<NotificationsHub>? hubContext = null)
     {
         _context = context;
+        _hubContext = hubContext;
     }
 
     [HttpGet]
@@ -25,23 +29,51 @@ public class RepeatersController : ControllerBase
         var query = _context.Repeaters
             .AsNoTracking()
             .Include(r => r.Qsos)
+            .Include(r => r.Ratings)
             .AsQueryable();
 
         if (!string.IsNullOrWhiteSpace(filter.Band))
         {
-            var band = filter.Band.Trim().ToLowerInvariant();
-            query = query.Where(r => r.Band.ToLower() == band);
+            var bands = filter.Band.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .SelectMany(b => b.ToLowerInvariant() switch
+                {
+                    "2" or "2m" => new[] { "2", "2m" },
+                    "70c" or "70cm" => new[] { "70c", "70cm" },
+                    "23c" or "23cm" => new[] { "23c", "23cm" },
+                    "10" or "10m" => new[] { "10", "10m" },
+                    "6" or "6m" => new[] { "6", "6m" },
+                    var other => new[] { other }
+                })
+                .Distinct()
+                .ToList();
+            if (bands.Count > 0)
+            {
+                query = query.Where(r => bands.Contains(r.Band.ToLower()));
+            }
         }
 
-        if (filter.Region.HasValue)
+        if (!string.IsNullOrWhiteSpace(filter.Region))
         {
-            query = query.Where(r => r.Region == filter.Region.Value);
+            var regions = filter.Region.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(s => int.TryParse(s, out var n) ? n : (int?)null)
+                .Where(n => n.HasValue)
+                .Select(n => n!.Value)
+                .ToList();
+            if (regions.Count > 0)
+            {
+                query = query.Where(r => regions.Contains(r.Region));
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(filter.Mode))
         {
-            var mode = filter.Mode.Trim().ToLowerInvariant();
-            query = query.Where(r => r.Mode.ToLower() == mode);
+            var modes = filter.Mode.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(m => m.ToLowerInvariant())
+                .ToList();
+            if (modes.Count > 0)
+            {
+                query = query.Where(r => modes.Contains(r.Mode.ToLower()));
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(filter.Network))
@@ -59,8 +91,13 @@ public class RepeatersController : ControllerBase
 
         if (!string.IsNullOrWhiteSpace(filter.Status))
         {
-            var status = filter.Status.Trim().ToLowerInvariant();
-            query = query.Where(r => r.Status.ToLower() == status);
+            var statuses = filter.Status.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(s => s.ToLowerInvariant())
+                .ToList();
+            if (statuses.Count > 0)
+            {
+                query = query.Where(r => statuses.Contains(r.Status.ToLower()));
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(filter.Search))
@@ -94,7 +131,9 @@ public class RepeatersController : ControllerBase
                 LicenseExpirationDate = r.LicenseExpirationDate,
                 CreatedAt = r.CreatedAt,
                 UpdatedAt = r.UpdatedAt,
-                QsoCount = r.Qsos.Count
+                QsoCount = r.Qsos.Count,
+                PositiveRatings = r.Ratings.Count(rt => rt.IsPositive),
+                NegativeRatings = r.Ratings.Count(rt => !rt.IsPositive)
             })
             .ToListAsync();
 
@@ -106,6 +145,7 @@ public class RepeatersController : ControllerBase
     {
         var r = await _context.Repeaters
             .Include(x => x.Qsos)
+            .Include(x => x.Ratings)
             .FirstOrDefaultAsync(x => x.Id == id);
 
         if (r == null)
@@ -135,7 +175,9 @@ public class RepeatersController : ControllerBase
             LicenseExpirationDate = r.LicenseExpirationDate,
             CreatedAt = r.CreatedAt,
             UpdatedAt = r.UpdatedAt,
-            QsoCount = r.Qsos.Count
+            QsoCount = r.Qsos.Count,
+            PositiveRatings = r.Ratings.Count(rt => rt.IsPositive),
+            NegativeRatings = r.Ratings.Count(rt => !rt.IsPositive)
         });
     }
 
@@ -261,6 +303,9 @@ public class RepeatersController : ControllerBase
                 RepeaterCallsign = repeater.Callsign,
                 UserCallsign = q.UserCallsign,
                 ContactCallsign = q.ContactCallsign,
+                Qth = q.Qth,
+                Readability = q.Readability,
+                SignalStrength = q.SignalStrength,
                 ContactDate = q.ContactDate,
                 RstSent = q.RstSent,
                 RstReceived = q.RstReceived,
@@ -285,13 +330,22 @@ public class RepeatersController : ControllerBase
 
         var userCallsign = User.FindFirstValue(ClaimTypes.Name) ?? User.FindFirstValue("callsign") ?? "UNKNOWN";
 
+        var rstSent = dto.RstSent?.Trim();
+        if (string.IsNullOrEmpty(rstSent) && dto.Readability.HasValue && dto.SignalStrength.HasValue)
+        {
+            rstSent = $"{dto.Readability.Value}{dto.SignalStrength.Value}";
+        }
+
         var qso = new RepeaterQso
         {
             RepeaterId = id,
             UserCallsign = userCallsign,
             ContactCallsign = dto.ContactCallsign?.Trim().ToUpperInvariant(),
+            Qth = string.IsNullOrWhiteSpace(dto.Qth) ? null : dto.Qth.Trim(),
+            Readability = dto.Readability,
+            SignalStrength = dto.SignalStrength,
             ContactDate = dto.ContactDate == default ? DateTime.UtcNow : dto.ContactDate,
-            RstSent = dto.RstSent?.Trim(),
+            RstSent = rstSent,
             RstReceived = dto.RstReceived?.Trim(),
             Mode = string.IsNullOrWhiteSpace(dto.Mode) ? repeater.Mode : dto.Mode.Trim().ToUpperInvariant(),
             Notes = dto.Notes?.Trim(),
@@ -308,6 +362,9 @@ public class RepeatersController : ControllerBase
             RepeaterCallsign = repeater.Callsign,
             UserCallsign = qso.UserCallsign,
             ContactCallsign = qso.ContactCallsign,
+            Qth = qso.Qth,
+            Readability = qso.Readability,
+            SignalStrength = qso.SignalStrength,
             ContactDate = qso.ContactDate,
             RstSent = qso.RstSent,
             RstReceived = qso.RstReceived,
@@ -315,5 +372,88 @@ public class RepeatersController : ControllerBase
             Notes = qso.Notes,
             CreatedAt = qso.CreatedAt
         });
+    }
+
+    [HttpGet("{id:int}/rating")]
+    public async Task<ActionResult<RepeaterRatingSummaryDto>> GetRepeaterRating(int id)
+    {
+        var exists = await _context.Repeaters.AnyAsync(r => r.Id == id);
+        if (!exists)
+        {
+            return NotFound(new { message = $"Nie znaleziono przemiennika o ID {id}." });
+        }
+
+        return Ok(await BuildRatingSummaryAsync(id));
+    }
+
+    [Authorize]
+    [HttpPost("{id:int}/rating")]
+    public async Task<ActionResult<RepeaterRatingSummaryDto>> RateRepeater(int id, [FromBody] RateRepeaterDto dto)
+    {
+        var exists = await _context.Repeaters.AnyAsync(r => r.Id == id);
+        if (!exists)
+        {
+            return NotFound(new { message = $"Nie znaleziono przemiennika o ID {id}." });
+        }
+
+        var userCallsign = User.FindFirstValue(ClaimTypes.Name) ?? User.FindFirstValue("callsign") ?? "UNKNOWN";
+        var existing = await _context.RepeaterRatings
+            .FirstOrDefaultAsync(r => r.RepeaterId == id && r.UserCallsign == userCallsign);
+
+        if (existing != null)
+        {
+            if (existing.IsPositive == dto.IsPositive)
+            {
+                _context.RepeaterRatings.Remove(existing);
+            }
+            else
+            {
+                existing.IsPositive = dto.IsPositive;
+                existing.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+        else
+        {
+            _context.RepeaterRatings.Add(new RepeaterRating
+            {
+                RepeaterId = id,
+                UserCallsign = userCallsign,
+                IsPositive = dto.IsPositive,
+                UpdatedAt = DateTime.UtcNow
+            });
+        }
+
+        await _context.SaveChangesAsync();
+
+        if (_hubContext != null)
+        {
+            await _hubContext.Clients.All.SendAsync("RepeatersUpdated");
+        }
+
+        return Ok(await BuildRatingSummaryAsync(id));
+    }
+
+    private async Task<RepeaterRatingSummaryDto> BuildRatingSummaryAsync(int repeaterId)
+    {
+        var ratings = await _context.RepeaterRatings
+            .AsNoTracking()
+            .Where(r => r.RepeaterId == repeaterId)
+            .ToListAsync();
+
+        var userCallsign = User.FindFirstValue(ClaimTypes.Name) ?? User.FindFirstValue("callsign");
+        bool? userVote = null;
+        if (!string.IsNullOrEmpty(userCallsign))
+        {
+            var mine = ratings.FirstOrDefault(r => r.UserCallsign == userCallsign);
+            if (mine != null) userVote = mine.IsPositive;
+        }
+
+        return new RepeaterRatingSummaryDto
+        {
+            RepeaterId = repeaterId,
+            PositiveCount = ratings.Count(r => r.IsPositive),
+            NegativeCount = ratings.Count(r => !r.IsPositive),
+            UserVote = userVote
+        };
     }
 }

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Semestr7ws.Api.Entities;
 
@@ -9,6 +10,55 @@ public static class DbInitializer
     {
         await usersDb.Database.EnsureCreatedAsync();
         await repeatersDb.Database.EnsureCreatedAsync();
+
+        await repeatersDb.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS ""FeedbackMessages"" (
+                ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_FeedbackMessages"" PRIMARY KEY AUTOINCREMENT,
+                ""UserCallsign"" TEXT NOT NULL,
+                ""ContactEmail"" TEXT NULL,
+                ""Subject"" TEXT NOT NULL,
+                ""Message"" TEXT NOT NULL,
+                ""CreatedAt"" TEXT NOT NULL
+            );");
+
+        try
+        {
+            await repeatersDb.Database.ExecuteSqlRawAsync(
+                @"ALTER TABLE ""FeedbackMessages"" ADD COLUMN ""ContactEmail"" TEXT NULL;");
+        }
+        catch
+        {
+            // Kolumna ContactEmail już istnieje
+        }
+
+        await repeatersDb.Database.ExecuteSqlRawAsync(@"
+            CREATE TABLE IF NOT EXISTS ""RepeaterRatings"" (
+                ""Id"" INTEGER NOT NULL CONSTRAINT ""PK_RepeaterRatings"" PRIMARY KEY AUTOINCREMENT,
+                ""RepeaterId"" INTEGER NOT NULL,
+                ""UserCallsign"" TEXT NOT NULL,
+                ""IsPositive"" INTEGER NOT NULL,
+                ""UpdatedAt"" TEXT NOT NULL,
+                CONSTRAINT ""FK_RepeaterRatings_Repeaters_RepeaterId"" FOREIGN KEY (""RepeaterId"") REFERENCES ""Repeaters"" (""Id"") ON DELETE CASCADE
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS ""IX_RepeaterRatings_RepeaterId_UserCallsign""
+            ON ""RepeaterRatings"" (""RepeaterId"", ""UserCallsign"");");
+
+        foreach (var sql in new[]
+        {
+            @"ALTER TABLE ""RepeaterQsos"" ADD COLUMN ""Qth"" TEXT NULL;",
+            @"ALTER TABLE ""RepeaterQsos"" ADD COLUMN ""Readability"" INTEGER NULL;",
+            @"ALTER TABLE ""RepeaterQsos"" ADD COLUMN ""SignalStrength"" INTEGER NULL;"
+        })
+        {
+            try
+            {
+                await repeatersDb.Database.ExecuteSqlRawAsync(sql);
+            }
+            catch
+            {
+                // Kolumna już istnieje
+            }
+        }
 
         // 1. Seed domyślnego administratora i użytkownika testowego
         if (!await usersDb.Users.AnyAsync())
@@ -39,265 +89,202 @@ public static class DbInitializer
             await usersDb.SaveChangesAsync();
         }
 
-        // 2. Seed przykładowych polskich przemienników (różne okręgi 1-9, pasma 2m i 70cm, tryby FM/DMR/C4FM/DSTAR)
+        // 2. Seed przemienników z pliku Data/repeaters_seed.json
         if (!await repeatersDb.Repeaters.AnyAsync())
         {
-            var seedRepeaters = new List<Repeater>
+            var seedRepeaters = await LoadRepeatersFromJsonAsync();
+            if (seedRepeaters.Count > 0)
             {
-                new()
+                repeatersDb.Repeaters.AddRange(seedRepeaters);
+                await repeatersDb.SaveChangesAsync();
+
+                var sampleRepeater = await repeatersDb.Repeaters.FirstOrDefaultAsync(r => r.Callsign == "SR5WA")
+                    ?? await repeatersDb.Repeaters.FirstOrDefaultAsync();
+                if (sampleRepeater != null)
                 {
-                    Callsign = "SR5WA",
-                    Region = 5,
-                    Mode = "FM",
-                    Network = "fmlink",
-                    Band = "2m",
-                    RxFrequency = 145.6000,
-                    TxFrequency = 145.0000,
-                    CtcssRx = 94.8,
-                    CtcssTx = 94.8,
-                    Power = 15,
-                    Status = "aktywny",
-                    Qth = "Warszawa PKiN (KO02ne)",
-                    Latitude = 52.2319,
-                    Longitude = 21.0067,
-                    AltitudeMasl = 110,
-                    HeightAgl = 230,
-                    LicenseExpirationDate = new DateTime(2028, 12, 31),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR5DMR",
-                    Region = 5,
-                    Mode = "DMR",
-                    Network = "fmpoland",
-                    Band = "70cm",
-                    RxFrequency = 438.4500,
-                    TxFrequency = 430.8500,
-                    CtcssRx = null,
-                    CtcssTx = null,
-                    Power = 15,
-                    Status = "aktywny",
-                    Qth = "Warszawa Centrum (KO02ne)",
-                    Latitude = 52.2350,
-                    Longitude = 21.0120,
-                    LicenseExpirationDate = new DateTime(2029, 6, 30),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR9KR",
-                    Region = 9,
-                    Mode = "FM",
-                    Network = "echolink",
-                    Band = "2m",
-                    RxFrequency = 145.7250,
-                    TxFrequency = 145.1250,
-                    CtcssRx = 88.5,
-                    CtcssTx = 88.5,
-                    Power = 15,
-                    Status = "aktywny",
-                    Qth = "Kraków Chorągwica (KN09cx)",
-                    Latitude = 49.9570,
-                    Longitude = 20.0825,
-                    LicenseExpirationDate = new DateTime(2027, 9, 30),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR9C4",
-                    Region = 9,
-                    Mode = "C4FM",
-                    Network = null,
-                    Band = "70cm",
-                    RxFrequency = 439.1250,
-                    TxFrequency = 431.5250,
-                    CtcssRx = null,
-                    CtcssTx = null,
-                    Power = 10,
-                    Status = "aktywny",
-                    Qth = "Katowice Koszutka (JO90ng)",
-                    Latitude = 50.2709,
-                    Longitude = 19.0238,
-                    LicenseExpirationDate = new DateTime(2028, 5, 31),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR6WR",
-                    Region = 6,
-                    Mode = "FM",
-                    Network = "fmlink",
-                    Band = "70cm",
-                    RxFrequency = 439.2750,
-                    TxFrequency = 431.6750,
-                    CtcssRx = 67.0,
-                    CtcssTx = 67.0,
-                    Power = 15,
-                    Status = "aktywny",
-                    Qth = "Wrocław Ślęża (JO80et)",
-                    Latitude = 50.8650,
-                    Longitude = 16.7092,
-                    AltitudeMasl = 718,
-                    HeightAgl = 80,
-                    LicenseExpirationDate = new DateTime(2029, 3, 31),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR6J",
-                    Region = 6,
-                    Mode = "FM",
-                    Network = "echolink",
-                    Band = "2m",
-                    RxFrequency = 145.6750,
-                    TxFrequency = 145.0750,
-                    CtcssRx = 94.8,
-                    CtcssTx = 94.8,
-                    Power = 15,
-                    Status = "aktywny",
-                    Qth = "Szrenica, Karkonosze (JO70ws)",
-                    Latitude = 50.7928,
-                    Longitude = 15.5117,
-                    AltitudeMasl = 1362, // 1.36 km n.p.m.
-                    HeightAgl = 6,      // 6 m nad gruntem
-                    LicenseExpirationDate = new DateTime(2028, 12, 31),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR3PO",
-                    Region = 3,
-                    Mode = "FM",
-                    Network = "sqlink",
-                    Band = "2m",
-                    RxFrequency = 145.6875,
-                    TxFrequency = 145.0875,
-                    CtcssRx = 94.8,
-                    CtcssTx = 94.8,
-                    Power = 15,
-                    Status = "aktywny",
-                    Qth = "Poznań Piątkowo (JO82kl)",
-                    Latitude = 52.4633,
-                    Longitude = 16.9080,
-                    LicenseExpirationDate = new DateTime(2027, 11, 30),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR2GD",
-                    Region = 2,
-                    Mode = "DSTAR",
-                    Network = null,
-                    Band = "70cm",
-                    RxFrequency = 438.3250,
-                    TxFrequency = 430.7250,
-                    CtcssRx = null,
-                    CtcssTx = null,
-                    Power = 10,
-                    Status = "aktywny",
-                    Qth = "Gdańsk Chwaszczyno (JO94ej)",
-                    Latitude = 54.4172,
-                    Longitude = 18.4239,
-                    LicenseExpirationDate = new DateTime(2028, 8, 31),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR1SZ",
-                    Region = 1,
-                    Mode = "FM",
-                    Network = "minilink",
-                    Band = "2m",
-                    RxFrequency = 145.7750,
-                    TxFrequency = 145.1750,
-                    CtcssRx = 94.8,
-                    CtcssTx = 94.8,
-                    Power = 15,
-                    Status = "aktywny",
-                    Qth = "Szczecin Kołowo (JO73hi)",
-                    Latitude = 53.3333,
-                    Longitude = 14.6833,
-                    LicenseExpirationDate = new DateTime(2027, 4, 30),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR8LU",
-                    Region = 8,
-                    Mode = "FM",
-                    Network = "fmlink",
-                    Band = "2m",
-                    RxFrequency = 145.6250,
-                    TxFrequency = 145.0250,
-                    CtcssRx = 103.5,
-                    CtcssTx = 103.5,
-                    Power = 12,
-                    Status = "aktywny",
-                    Qth = "Lublin Piaski (KO11le)",
-                    Latitude = 51.1350,
-                    Longitude = 22.8450,
-                    LicenseExpirationDate = new DateTime(2028, 1, 15),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR4BI",
-                    Region = 4,
-                    Mode = "FM",
-                    Network = null,
-                    Band = "70cm",
-                    RxFrequency = 438.8000,
-                    TxFrequency = 431.2000,
-                    CtcssRx = 67.0,
-                    CtcssTx = 67.0,
-                    Power = 10,
-                    Status = "testowany",
-                    Qth = "Białystok Krynice (KO13be)",
-                    Latitude = 53.2280,
-                    Longitude = 23.0130,
-                    LicenseExpirationDate = new DateTime(2026, 12, 31),
-                    CreatedAt = DateTime.UtcNow
-                },
-                new()
-                {
-                    Callsign = "SR7LD",
-                    Region = 7,
-                    Mode = "FM",
-                    Network = "fmlink",
-                    Band = "2m",
-                    RxFrequency = 145.6500,
-                    TxFrequency = 145.0500,
-                    CtcssRx = 94.8,
-                    CtcssTx = 94.8,
-                    Power = 15,
-                    Status = "aktywny",
-                    Qth = "Łódź Komin EC4 (JO91rs)",
-                    Latitude = 51.7500,
-                    Longitude = 19.5300,
-                    LicenseExpirationDate = new DateTime(2028, 10, 31),
-                    CreatedAt = DateTime.UtcNow
+                    repeatersDb.RepeaterQsos.Add(new RepeaterQso
+                    {
+                        RepeaterId = sampleRepeater.Id,
+                        UserCallsign = "SP5KAB",
+                        ContactCallsign = "SQ5XYZ",
+                        Qth = "Warszawa KO02ne",
+                        Readability = 5,
+                        SignalStrength = 9,
+                        ContactDate = DateTime.UtcNow.AddHours(-2),
+                        RstSent = "59",
+                        Mode = sampleRepeater.Mode,
+                        Notes = "Bardzo dobra słyszalność z mobilka w centrum.",
+                        CreatedAt = DateTime.UtcNow.AddHours(-2)
+                    });
+                    await repeatersDb.SaveChangesAsync();
                 }
+            }
+        }
+        else if (!await repeatersDb.Repeaters.AnyAsync(r => r.LicenseExpirationDate != null))
+        {
+            var ukeLookup = await LoadUkeLookupAsync();
+            if (ukeLookup.Count > 0)
+            {
+                var allRepeaters = await repeatersDb.Repeaters.ToListAsync();
+                foreach (var rep in allRepeaters)
+                {
+                    if (ukeLookup.TryGetValue(rep.Callsign, out var ukeInfo))
+                    {
+                        if (ukeInfo.ValidTo.HasValue) rep.LicenseExpirationDate = ukeInfo.ValidTo;
+                        if (ukeInfo.Power.HasValue) rep.Power = Math.Clamp(ukeInfo.Power.Value, 1, 15);
+                    }
+                }
+                await repeatersDb.SaveChangesAsync();
+            }
+        }
+    }
+
+    private static async Task<List<Repeater>> LoadRepeatersFromJsonAsync()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Data", "repeaters_seed.json");
+        if (!File.Exists(path))
+        {
+            return new List<Repeater>();
+        }
+
+        await using var stream = File.OpenRead(path);
+        using var doc = await JsonDocument.ParseAsync(stream);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            return new List<Repeater>();
+        }
+
+        var ukeLookup = await LoadUkeLookupAsync();
+        var result = new List<Repeater>();
+        var now = DateTime.UtcNow;
+
+        foreach (var item in doc.RootElement.EnumerateArray())
+        {
+            var callsign = item.TryGetProperty("callsign", out var csProp) ? csProp.GetString()?.Trim().ToUpperInvariant() : null;
+            if (string.IsNullOrWhiteSpace(callsign)) continue;
+
+            if (!item.TryGetProperty("coordinates", out var coordsProp) || coordsProp.ValueKind != JsonValueKind.Array || coordsProp.GetArrayLength() < 2)
+                continue;
+
+            var lat = coordsProp[0].GetDouble();
+            var lng = coordsProp[1].GetDouble();
+            var rxFreq = item.TryGetProperty("rx_frequency", out var rxProp) && rxProp.ValueKind == JsonValueKind.Number ? rxProp.GetDouble() : 0;
+            var txFreq = item.TryGetProperty("tx_frequency", out var txProp) && txProp.ValueKind == JsonValueKind.Number ? txProp.GetDouble() : 0;
+
+            var mode = "FM";
+            if (item.TryGetProperty("modes", out var modesProp) && modesProp.ValueKind == JsonValueKind.Array && modesProp.GetArrayLength() > 0)
+            {
+                mode = modesProp[0].GetString()?.Trim().ToUpperInvariant() ?? "FM";
+            }
+
+            string? network = null;
+            if (item.TryGetProperty("networks", out var netProp) && netProp.ValueKind == JsonValueKind.Array && netProp.GetArrayLength() > 0)
+            {
+                network = netProp[0].GetString()?.Trim().ToLowerInvariant();
+            }
+
+            var rawStatus = item.TryGetProperty("status", out var stProp) ? stProp.GetString()?.Trim().ToLowerInvariant() : "working";
+            var status = rawStatus switch
+            {
+                "working" => "aktywny",
+                "off" => "nieaktywny",
+                _ => "testowany"
             };
 
-            repeatersDb.Repeaters.AddRange(seedRepeaters);
-            await repeatersDb.SaveChangesAsync();
-
-            // Dodaj przykładowe QSO dla pierwszego przemiennika
-            var sampleRepeater = await repeatersDb.Repeaters.FirstAsync(r => r.Callsign == "SR5WA");
-            repeatersDb.RepeaterQsos.Add(new RepeaterQso
+            var qth = item.TryGetProperty("qth", out var qthProp) ? qthProp.GetString()?.Trim() ?? "" : "";
+            var locator = item.TryGetProperty("locator", out var locProp) ? locProp.GetString()?.Trim() : null;
+            if (!string.IsNullOrWhiteSpace(locator))
             {
-                RepeaterId = sampleRepeater.Id,
-                UserCallsign = "SP5KAB",
-                ContactCallsign = "SQ5XYZ",
-                ContactDate = DateTime.UtcNow.AddHours(-2),
-                RstSent = "59",
-                RstReceived = "59",
-                Mode = "FM",
-                Notes = "Bardzo dobra słyszalność z mobilka w centrum.",
-                CreatedAt = DateTime.UtcNow.AddHours(-2)
+                qth = string.IsNullOrWhiteSpace(qth) ? locator : $"{qth} ({locator})";
+            }
+
+            ukeLookup.TryGetValue(callsign, out var ukeInfo);
+            var power = ukeInfo.Power.HasValue ? Math.Clamp(ukeInfo.Power.Value, 1, 15) : 5;
+
+            result.Add(new Repeater
+            {
+                Callsign = callsign,
+                Region = ExtractRegion(callsign),
+                Mode = mode,
+                Network = network,
+                Band = InferBand(txFreq > 0 ? txFreq : rxFreq),
+                RxFrequency = rxFreq,
+                TxFrequency = txFreq,
+                CtcssRx = ParseCtcss(item, "rx_ctcss"),
+                CtcssTx = ParseCtcss(item, "tx_ctcss"),
+                Power = power,
+                Status = status,
+                Qth = qth,
+                Latitude = lat,
+                Longitude = lng,
+                LicenseExpirationDate = ukeInfo.ValidTo,
+                CreatedAt = now
             });
-            await repeatersDb.SaveChangesAsync();
         }
+
+        return result;
+    }
+
+    private static int ExtractRegion(string callsign)
+    {
+        foreach (var ch in callsign)
+        {
+            if (ch >= '1' && ch <= '9') return ch - '0';
+        }
+        return 5;
+    }
+
+    private static string InferBand(double freqMhz) => freqMhz switch
+    {
+        >= 28 and <= 30 => "10",
+        >= 50 and <= 54 => "6",
+        >= 144 and <= 148 => "2",
+        >= 430 and <= 440 => "70c",
+        >= 1240 and <= 1300 => "23c",
+        _ => "70c"
+    };
+
+    private static double? ParseCtcss(JsonElement item, string propName)
+    {
+        if (!item.TryGetProperty(propName, out var prop)) return null;
+        return prop.ValueKind == JsonValueKind.Number ? prop.GetDouble() : null;
+    }
+
+    private static async Task<Dictionary<string, (DateTime? ValidTo, int? Power)>> LoadUkeLookupAsync()
+    {
+        var map = new Dictionary<string, (DateTime? ValidTo, int? Power)>(StringComparer.OrdinalIgnoreCase);
+        var path = Path.Combine(AppContext.BaseDirectory, "Data", "uke_devices.csv");
+        if (!File.Exists(path)) return map;
+
+        var lines = await File.ReadAllLinesAsync(path);
+        for (var i = 1; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var cols = line.Split(';');
+            if (cols.Length < 5) continue;
+
+            var callsign = cols[2].Trim().ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(callsign)) continue;
+
+            DateTime? validTo = DateTime.TryParse(cols[1].Trim(), out var dt)
+                ? DateTime.SpecifyKind(dt, DateTimeKind.Utc)
+                : null;
+            int? power = int.TryParse(cols[4].Trim(), out var pwr) ? pwr : null;
+
+            if (map.TryGetValue(callsign, out var existing))
+            {
+                if (validTo.HasValue && (!existing.ValidTo.HasValue || validTo > existing.ValidTo))
+                {
+                    map[callsign] = (validTo, power ?? existing.Power);
+                }
+            }
+            else
+            {
+                map[callsign] = (validTo, power);
+            }
+        }
+
+        return map;
     }
 }

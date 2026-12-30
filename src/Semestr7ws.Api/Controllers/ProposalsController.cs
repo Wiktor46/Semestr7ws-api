@@ -1,10 +1,12 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Semestr7ws.Api.Data;
 using Semestr7ws.Api.DTOs.Repeaters;
 using Semestr7ws.Api.Entities;
+using Semestr7ws.Api.Hubs;
 
 namespace Semestr7ws.Api.Controllers;
 
@@ -13,10 +15,12 @@ namespace Semestr7ws.Api.Controllers;
 public class ProposalsController : ControllerBase
 {
     private readonly RepeatersDbContext _context;
+    private readonly IHubContext<NotificationsHub>? _hubContext;
 
-    public ProposalsController(RepeatersDbContext context)
+    public ProposalsController(RepeatersDbContext context, IHubContext<NotificationsHub>? hubContext = null)
     {
         _context = context;
+        _hubContext = hubContext;
     }
 
     [Authorize]
@@ -52,6 +56,18 @@ public class ProposalsController : ControllerBase
 
         _context.RepeaterProposals.Add(proposal);
         await _context.SaveChangesAsync();
+
+        if (_hubContext != null)
+        {
+            await _hubContext.Clients.All.SendAsync("NewProposal", new
+            {
+                id = proposal.Id,
+                callsign = proposal.Callsign,
+                qth = proposal.Qth,
+                submittedByCallsign = proposal.SubmittedByCallsign,
+                submittedAt = proposal.SubmittedAt
+            });
+        }
 
         return CreatedAtAction(nameof(GetProposalById), new { id = proposal.Id }, MapToDto(proposal));
     }
@@ -172,6 +188,14 @@ public class ProposalsController : ControllerBase
         }
 
         await _context.SaveChangesAsync();
+        if (_hubContext != null)
+        {
+            await _hubContext.Clients.All.SendAsync("ProposalsUpdated", new { id = proposal.Id, status = proposal.Status });
+            if (proposal.Status == "zaakceptowane")
+            {
+                await _hubContext.Clients.All.SendAsync("RepeatersUpdated");
+            }
+        }
         return Ok(MapToDto(proposal));
     }
 
